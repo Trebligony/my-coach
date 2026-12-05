@@ -39,10 +39,9 @@ def save_result(record: dict) -> None:
         {"round": str, "question_id": str, "total": int, "max": int,
          "categories": [{"name", "score", "max", "feedback"}], "summary": str}
     """
-    path = DATA_DIR / "results.json"
-    results = json.loads(path.read_text(encoding="utf-8"))
+    results = load_results()  # [] if the file doesn't exist yet
     results.append(record)
-    path.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    (DATA_DIR / "results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 
 
 def load_results() -> list[dict]:

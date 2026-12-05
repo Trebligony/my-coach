@@ -185,3 +185,25 @@ def test_score_then_progress_round_trip() -> None:  # AC7
         "/score", json={"round": "behavioral", "question_id": "beh-01", "answer": ANSWER}
     )
     assert client.get("/progress").json()["attempts"] == 1
+
+
+# --- Follow-up: a missing results.json, end to end -------------------------
+# These delete the real data/results.json; conftest.py writes it back afterwards.
+
+
+def test_get_progress_missing_file_matches_empty_case() -> None:  # AC2
+    RESULTS.unlink()
+    resp = client.get("/progress")
+    assert resp.status_code == 200
+    assert resp.json() == {"rounds_practised": 0, "attempts": 0, "average_score": None}
+
+
+def test_score_creates_results_file_when_missing() -> None:
+    RESULTS.unlink()
+    resp = client.post(
+        "/score", json={"round": "decomposition", "question_id": "dec-01", "answer": ANSWER}
+    )
+    assert resp.status_code == 200
+    saved = saved_results()
+    assert len(saved) == 1
+    assert saved[0]["question_id"] == "dec-01"
