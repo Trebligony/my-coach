@@ -5,9 +5,14 @@ import json
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app import data
+from app.main import app
 from app.models import ProgressResponse
+
+client = TestClient(app)
+RESULTS = Path(__file__).resolve().parents[1] / "data" / "results.json"
 
 
 # --- T1: response schema ---------------------------------------------------
@@ -105,3 +110,34 @@ def test_summarise_all_invalid_matches_empty_case() -> None:  # AC6 + AC1
     assert data.summarise_progress(results) == ProgressResponse(
         rounds_practised=0, attempts=0, average_score=None
     )
+
+
+# --- T4: GET /progress route ------------------------------------------------
+# These write the real data/results.json; the autouse fixture in conftest.py
+# restores it after each test.
+
+
+def write_results(records: list[dict]) -> None:
+    RESULTS.write_text(json.dumps(records), encoding="utf-8")
+
+
+def test_get_progress_empty() -> None:  # AC1
+    write_results([])
+    resp = client.get("/progress")
+    assert resp.status_code == 200
+    assert resp.json() == {"rounds_practised": 0, "attempts": 0, "average_score": None}
+
+
+def test_get_progress_counts_and_average() -> None:  # AC3
+    write_results([
+        result("decomposition", 10),
+        result("decomposition", 14),
+        result("behavioral", 15),
+    ])
+    resp = client.get("/progress")
+    assert resp.status_code == 200
+    assert resp.json() == {"rounds_practised": 2, "attempts": 3, "average_score": 13.0}
+
+
+def test_progress_is_listed_in_api_docs() -> None:  # AC8
+    assert "/progress" in client.get("/openapi.json").json()["paths"]

@@ -9,7 +9,7 @@ from __future__ import annotations
 from fastapi import FastAPI, HTTPException
 
 from . import data
-from .models import CategoryScore, Question, ScoreRequest, ScoreResponse
+from .models import CategoryScore, ProgressResponse, Question, ScoreRequest, ScoreResponse
 
 app = FastAPI(title="FDE Interview Prep Assistant")
 
@@ -49,3 +49,9 @@ def post_score(request: ScoreRequest) -> ScoreResponse:
     return ScoreResponse(
         total=0, max=5, categories=placeholder, summary="Scoring not implemented yet"
     )
+
+
+@app.get("/progress")
+def get_progress() -> ProgressResponse:
+    """Rounds practised, attempts and average total score across saved results."""
+    return data.summarise_progress(data.load_results())
