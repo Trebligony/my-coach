@@ -40,3 +40,11 @@ class ScoreResponse(BaseModel):
     max: int
     categories: list[CategoryScore]
     summary: str
+
+
+class ProgressResponse(BaseModel):
+    """Body of GET /progress (see specs/001-progress-endpoint/spec.md)."""
+
+    rounds_practised: int  # distinct round types with at least one valid result
+    attempts: int  # number of valid results
+    average_score: float | None  # mean total, 1 dp; None when there are no results
