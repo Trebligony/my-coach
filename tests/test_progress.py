@@ -141,3 +141,47 @@ def test_get_progress_counts_and_average() -> None:  # AC3
 
 def test_progress_is_listed_in_api_docs() -> None:  # AC8
     assert "/progress" in client.get("/openapi.json").json()["paths"]
+
+
+# --- T5: POST /score saves a record /progress can read ----------------------
+
+ANSWER = "Clarify the data first.\nScope a 4-week pilot.\nRiskiest assumption: data quality."
+
+
+def saved_results() -> list[dict]:
+    loaded: list[dict] = json.loads(RESULTS.read_text(encoding="utf-8"))
+    return loaded
+
+
+def test_score_saves_one_record_in_spec_shape() -> None:
+    write_results([])
+    resp = client.post(
+        "/score", json={"round": "decomposition", "question_id": "dec-01", "answer": ANSWER}
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    saved = saved_results()
+    assert len(saved) == 1
+    record = saved[0]
+    assert record["round"] == "decomposition"
+    assert record["question_id"] == "dec-01"
+    assert record["total"] == body["total"]
+    assert record["max"] == 20
+    assert record["total"] == sum(c["score"] for c in record["categories"])
+
+
+def test_score_unknown_question_returns_404_and_saves_nothing() -> None:
+    write_results([])
+    resp = client.post(
+        "/score", json={"round": "decomposition", "question_id": "nope", "answer": ANSWER}
+    )
+    assert resp.status_code == 404
+    assert saved_results() == []
+
+
+def test_score_then_progress_round_trip() -> None:  # AC7
+    write_results([])
+    client.post(
+        "/score", json={"round": "behavioral", "question_id": "beh-01", "answer": ANSWER}
+    )
+    assert client.get("/progress").json()["attempts"] == 1

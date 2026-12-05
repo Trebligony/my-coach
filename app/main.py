@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from fastapi import FastAPI, HTTPException
 
-from . import data
-from .models import CategoryScore, ProgressResponse, Question, ScoreRequest, ScoreResponse
+from . import data, scoring
+from .models import ProgressResponse, Question, ScoreRequest, ScoreResponse
 
 app = FastAPI(title="FDE Interview Prep Assistant")
 
@@ -37,18 +37,18 @@ def get_questions(round: str) -> list[Question]:
 
 @app.post("/score")
 def post_score(request: ScoreRequest) -> ScoreResponse:
-    """Score a candidate's answer against the rubric.
-
-    STUB (Module 2 - build): right now this returns a fixed placeholder.
-    During the workshop you'll wire it to scoring.score_answer(request.answer)
-    so it returns real per-category scores and saves the result.
-    """
-    placeholder = [
-        CategoryScore(name="Clarifying questions", score=0, feedback="not scored yet"),
-    ]
-    return ScoreResponse(
-        total=0, max=5, categories=placeholder, summary="Scoring not implemented yet"
+    """Score a candidate's answer against the rubric, save it, return the scorecard."""
+    known_ids = {q.id for q in data.load_questions(round=request.round)}
+    if request.question_id not in known_ids:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No question '{request.question_id}' in round '{request.round}'",
+        )
+    scorecard = scoring.score_answer(request.answer)
+    data.save_result(
+        {"round": request.round, "question_id": request.question_id, **scorecard.model_dump()}
     )
+    return scorecard
 
 
 @app.get("/progress")

@@ -33,7 +33,12 @@ def load_rubric() -> str:
 
 
 def save_result(record: dict) -> None:
-    """Append one scored result to data/results.json."""
+    """Append one scored result to data/results.json.
+
+    Record shape (GET /progress reads it; see specs/001-progress-endpoint):
+        {"round": str, "question_id": str, "total": int, "max": int,
+         "categories": [{"name", "score", "max", "feedback"}], "summary": str}
+    """
     path = DATA_DIR / "results.json"
     results = json.loads(path.read_text(encoding="utf-8"))
     results.append(record)
