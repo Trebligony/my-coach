@@ -49,3 +49,59 @@ def test_load_results_returns_saved_records(
     (tmp_path / "results.json").write_text(json.dumps(records), encoding="utf-8")
     monkeypatch.setattr(data, "DATA_DIR", tmp_path)
     assert data.load_results() == records
+
+
+# --- T3: summarise_progress() ----------------------------------------------
+# Pure function: plain lists in, ProgressResponse out. No files, no HTTP.
+
+
+def result(round: str, total: object) -> dict:
+    """A minimal saved result for these tests."""
+    return {"round": round, "question_id": "q", "total": total, "max": 20}
+
+
+def test_summarise_empty_returns_zero_and_null_average() -> None:  # AC1
+    assert data.summarise_progress([]) == ProgressResponse(
+        rounds_practised=0, attempts=0, average_score=None
+    )
+
+
+def test_summarise_counts_rounds_and_averages_totals() -> None:  # AC3
+    results = [
+        result("decomposition", 10),
+        result("decomposition", 14),
+        result("behavioral", 15),
+    ]
+    assert data.summarise_progress(results) == ProgressResponse(
+        rounds_practised=2, attempts=3, average_score=13.0
+    )
+
+
+def test_summarise_repeated_round_counts_once() -> None:  # AC4
+    progress = data.summarise_progress([result("behavioral", 8), result("behavioral", 12)])
+    assert progress.rounds_practised == 1
+    assert progress.attempts == 2
+
+
+def test_summarise_rounds_average_to_one_decimal() -> None:  # AC5
+    results = [result("decomposition", 10), result("decomposition", 10), result("behavioral", 11)]
+    assert data.summarise_progress(results).average_score == 10.3
+
+
+def test_summarise_skips_invalid_records() -> None:  # AC6
+    results = [
+        result("decomposition", 12),
+        {"question_id": "q", "total": 20},  # no round
+        result("behavioral", "high"),  # non-integer total
+        result("behavioral", None),  # missing total
+    ]
+    assert data.summarise_progress(results) == ProgressResponse(
+        rounds_practised=1, attempts=1, average_score=12.0
+    )
+
+
+def test_summarise_all_invalid_matches_empty_case() -> None:  # AC6 + AC1
+    results = [{"total": 10}, result("behavioral", 9.5)]
+    assert data.summarise_progress(results) == ProgressResponse(
+        rounds_practised=0, attempts=0, average_score=None
+    )
