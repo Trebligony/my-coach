@@ -39,18 +39,8 @@ def score_mock(answer: str) -> list[CategoryScore]:
 
 
 def compute_total(categories: list[CategoryScore]) -> int:
-    """Sum the per-category scores into a single total.
-
-    *** SEEDED BUG — Module 2 (debug) ***
-    This iterates over `categories[1:]`, so it silently DROPS the first category
-    and every total comes out too low. It is left here on purpose: the tests you
-    write should catch it, and you'll fix it with Claude Code by ranking
-    hypotheses BEFORE changing any code.
-    """
-    total = 0
-    for category in categories[1:]:  # BUG: should be `for category in categories`
-        total += category.score
-    return total
+    """Sum the per-category scores into a single total (every category counts)."""
+    return sum(category.score for category in categories)
 
 
 def format_scorecard(categories: list[CategoryScore]) -> ScoreResponse:
