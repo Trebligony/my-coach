@@ -38,3 +38,12 @@ def save_result(record: dict) -> None:
     results = json.loads(path.read_text(encoding="utf-8"))
     results.append(record)
     path.write_text(json.dumps(results, indent=2), encoding="utf-8")
+
+
+def load_results() -> list[dict]:
+    """Return every saved result from data/results.json, or [] if the file doesn't exist."""
+    path = DATA_DIR / "results.json"
+    if not path.exists():
+        return []
+    results: list[dict] = json.loads(path.read_text(encoding="utf-8"))
+    return results
