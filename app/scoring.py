@@ -1,13 +1,10 @@
 """Scoring logic: turn a candidate's answer into a rubric-based scorecard.
 
->>> THIS FILE IS WHERE MOST OF THE WORKSHOP HAPPENS. <<<
+POST /score calls score_answer(), which scores each rubric category (offline
+mock, or OpenAI when a key is set), then format_scorecard() adds the total,
+the maximum and a one-line summary.
 
-In this START state, POST /score is not wired to any of it yet (see app/main.py).
-During Module 2 you will, with Claude Code:
-  * build    -> implement score_with_openai() and wire /score to score_answer()
-  * test     -> write tests pinning  total == sum(category scores)
-  * debug    -> those tests reveal the BUG in compute_total()      (marked below)
-  * refactor -> clean up the messy format_scorecard()              (marked below)
+Still to build: score_with_openai() currently falls back to the mock.
 """
 from __future__ import annotations
 
@@ -21,6 +18,17 @@ RUBRIC_CATEGORIES = [
     "Risk identification",
     "Communication",
 ]
+
+# Summary for a total out of 20. Bands are checked highest first; the first
+# minimum the total reaches wins. A perfect score gets its own summary.
+FULL_MARKS = 20
+FULL_MARKS_SUMMARY = "Strong answer - full marks"
+SUMMARY_BANDS: list[tuple[int, str]] = [
+    (16, "Strong answer"),
+    (10, "Solid, with gaps"),
+    (5, "Needs work"),
+]
+LOWEST_SUMMARY = "Needs significant work"
 
 
 def score_mock(answer: str) -> list[CategoryScore]:
@@ -43,33 +51,25 @@ def compute_total(categories: list[CategoryScore]) -> int:
     return sum(category.score for category in categories)
 
 
-def format_scorecard(categories: list[CategoryScore]) -> ScoreResponse:
-    """Assemble the final ScoreResponse from the category scores.
+def summarise_total(total: int) -> str:
+    """One-line verdict for a total score out of 20."""
+    if total == FULL_MARKS:
+        return FULL_MARKS_SUMMARY
+    for minimum, summary in SUMMARY_BANDS:
+        if total >= minimum:
+            return summary
+    return LOWEST_SUMMARY
 
-    *** UGLY FUNCTION — Module 2 (refactor) ***
-    Deeply nested, repeats itself, and hides magic numbers/strings. It works,
-    but you'll refactor it into something small and flat with Claude Code while
-    keeping the tests green the whole way.
-    """
+
+def format_scorecard(categories: list[CategoryScore]) -> ScoreResponse:
+    """Assemble the final ScoreResponse from the category scores."""
     total = compute_total(categories)
-    maximum = 0
-    for c in categories:
-        maximum = maximum + c.max
-    if total >= 16:
-        summary = "Strong answer"
-        if total == 20:
-            summary = "Strong answer - full marks"
-        else:
-            summary = "Strong answer"
-    else:
-        if total >= 10:
-            summary = "Solid, with gaps"
-        else:
-            if total >= 5:
-                summary = "Needs work"
-            else:
-                summary = "Needs significant work"
-    return ScoreResponse(total=total, max=maximum, categories=categories, summary=summary)
+    return ScoreResponse(
+        total=total,
+        max=sum(category.max for category in categories),
+        categories=categories,
+        summary=summarise_total(total),
+    )
 
 
 def score_with_openai(answer: str) -> list[CategoryScore]:
