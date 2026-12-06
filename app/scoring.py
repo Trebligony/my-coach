@@ -9,7 +9,7 @@ Still to build: score_with_openai() currently falls back to the mock.
 from __future__ import annotations
 
 from .config import USE_MOCK
-from .models import CategoryScore, ScoreResponse
+from .models import CategoryScore, ModelScoring, ScoreResponse
 
 # The four things every answer is scored on (mirrors data/rubric.md).
 RUBRIC_CATEGORIES = [
@@ -29,6 +29,14 @@ SUMMARY_BANDS: list[tuple[int, str]] = [
     (5, "Needs work"),
 ]
 LOWEST_SUMMARY = "Needs significant work"
+
+# Each category is scored as a whole number from MIN_SCORE to MAX_SCORE.
+MIN_SCORE = 0
+MAX_SCORE = 5
+
+
+class ScoringError(Exception):
+    """The OpenAI scorer failed, or returned something we can't trust."""
 
 
 def score_mock(answer: str) -> list[CategoryScore]:
@@ -70,6 +78,25 @@ def format_scorecard(categories: list[CategoryScore]) -> ScoreResponse:
         categories=categories,
         summary=summarise_total(total),
     )
+
+
+def check_model_scores(reply: ModelScoring) -> list[CategoryScore]:
+    """Turn OpenAI's reply into CategoryScores in rubric order, or raise ScoringError.
+
+    The reply must have exactly one entry for each rubric category, each scored
+    MIN_SCORE..MAX_SCORE. Anything else is rejected rather than saved.
+    """
+    names = [entry.name for entry in reply.categories]
+    if sorted(names) != sorted(RUBRIC_CATEGORIES):
+        raise ScoringError(f"Reply has categories {names}; expected {RUBRIC_CATEGORIES}")
+    by_name = {entry.name: entry for entry in reply.categories}
+    categories: list[CategoryScore] = []
+    for name in RUBRIC_CATEGORIES:
+        entry = by_name[name]
+        if not MIN_SCORE <= entry.score <= MAX_SCORE:
+            raise ScoringError(f"Score {entry.score} for '{name}' is outside the allowed range")
+        categories.append(CategoryScore(name=name, score=entry.score, feedback=entry.feedback))
+    return categories
 
 
 def score_with_openai(answer: str) -> list[CategoryScore]:

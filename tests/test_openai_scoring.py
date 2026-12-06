@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from app import scoring
-from app.models import ModelScoring
+from app.models import ModelCategoryScore, ModelScoring
 
 
 def test_tests_run_on_the_mock_scorer() -> None:
@@ -35,3 +35,68 @@ def test_model_reply_rejects_a_non_integer_score() -> None:
         ModelScoring.model_validate_json(
             '{"categories": [{"name": "Decomposition", "score": "high", "feedback": "f"}]}'
         )
+
+
+# --- Step 3: checking the model's reply ---------------------------------------
+
+RUBRIC = scoring.RUBRIC_CATEGORIES
+
+
+def reply_with(entries: list[tuple[str, int]]) -> ModelScoring:
+    """A model reply with one entry per (name, score) pair; names may repeat or be wrong."""
+    return ModelScoring(
+        categories=[
+            ModelCategoryScore(name=name, score=score, feedback=f"About {name}.")
+            for name, score in entries
+        ]
+    )
+
+
+def good_entries(scores: list[int]) -> list[tuple[str, int]]:
+    """One entry per rubric category, in rubric order."""
+    return list(zip(RUBRIC, scores))
+
+
+def test_check_model_scores_returns_category_scores_in_rubric_order() -> None:
+    shuffled = list(reversed(good_entries([4, 3, 2, 5])))  # the model may reorder
+    checked = scoring.check_model_scores(reply_with(shuffled))
+    assert [c.name for c in checked] == RUBRIC
+    assert [c.score for c in checked] == [4, 3, 2, 5]
+    assert [c.feedback for c in checked] == [f"About {name}." for name in RUBRIC]
+    assert all(c.max == scoring.MAX_SCORE for c in checked)
+
+
+@pytest.mark.parametrize("score", [scoring.MIN_SCORE, scoring.MAX_SCORE])
+def test_check_model_scores_accepts_the_range_limits(score: int) -> None:
+    checked = scoring.check_model_scores(reply_with(good_entries([score] * len(RUBRIC))))
+    assert [c.score for c in checked] == [score] * len(RUBRIC)
+
+
+@pytest.mark.parametrize("bad_score", [scoring.MIN_SCORE - 1, scoring.MAX_SCORE + 1])
+def test_check_model_scores_rejects_scores_outside_the_range(bad_score: int) -> None:
+    entries = good_entries([3, 3, 3, bad_score])
+    with pytest.raises(scoring.ScoringError):
+        scoring.check_model_scores(reply_with(entries))
+
+
+def test_check_model_scores_rejects_an_unknown_category() -> None:
+    entries = good_entries([3, 3, 3, 3])[:-1] + [("Charisma", 3)]
+    with pytest.raises(scoring.ScoringError):
+        scoring.check_model_scores(reply_with(entries))
+
+
+def test_check_model_scores_rejects_a_missing_category() -> None:
+    with pytest.raises(scoring.ScoringError):
+        scoring.check_model_scores(reply_with(good_entries([3, 3, 3, 3])[:-1]))
+
+
+def test_check_model_scores_rejects_a_duplicated_category() -> None:
+    entries = good_entries([3, 3, 3, 3])[:-1] + [(RUBRIC[0], 3)]
+    with pytest.raises(scoring.ScoringError):
+        scoring.check_model_scores(reply_with(entries))
+
+
+def test_check_model_scores_rejects_an_extra_category() -> None:
+    entries = good_entries([3, 3, 3, 3]) + [("Charisma", 3)]
+    with pytest.raises(scoring.ScoringError):
+        scoring.check_model_scores(reply_with(entries))
