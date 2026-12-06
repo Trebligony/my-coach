@@ -4,14 +4,23 @@ POST /score calls score_answer(), which scores each rubric category (offline
 mock, or OpenAI when a key is set), then format_scorecard() adds the total,
 the maximum and a one-line summary.
 
-Still to build: score_with_openai() currently falls back to the mock.
+OpenAI path: build_messages() writes the prompt, request_scores() is the only
+function that talks to OpenAI (tests replace it), and check_model_scores()
+rejects any reply that is not exactly one valid score per rubric category.
 """
 from __future__ import annotations
 
+from openai import OpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
 from . import data
-from .config import USE_MOCK
+from .config import (
+    MODEL_ID,
+    OPENAI_API_KEY,
+    OPENAI_MAX_RETRIES,
+    OPENAI_TIMEOUT_SECONDS,
+    USE_MOCK,
+)
 from .models import CategoryScore, ModelScoring, ScoreResponse
 
 # The four things every answer is scored on (mirrors data/rubric.md).
@@ -144,20 +153,36 @@ def check_model_scores(reply: ModelScoring) -> list[CategoryScore]:
     return categories
 
 
-def score_with_openai(answer: str) -> list[CategoryScore]:
-    """Score using the real OpenAI API.
+def request_scores(messages: list[ChatCompletionMessageParam]) -> ModelScoring:
+    """Ask OpenAI to score one answer. The only function that talks to OpenAI.
 
-    *** STUB — Module 2 (build) ***
-    Implement this to send the rubric (data/rubric.md) plus the candidate's
-    answer to OpenAI using config.MODEL_ID, ask for JSON back, and parse it into
-    one CategoryScore per rubric category. For now it just calls the mock so the
-    app keeps working.
+    Tests replace this function (or the client it creates), so they never reach
+    the network.
     """
-    # TODO(workshop): call the OpenAI API here and parse the JSON response.
-    return score_mock(answer)
+    client = OpenAI(
+        api_key=OPENAI_API_KEY,
+        timeout=OPENAI_TIMEOUT_SECONDS,
+        max_retries=OPENAI_MAX_RETRIES,
+    )
+    completion = client.chat.completions.parse(
+        model=MODEL_ID, messages=messages, response_format=ModelScoring
+    )
+    reply = completion.choices[0].message.parsed
+    if reply is None:
+        raise ScoringError("OpenAI returned no scores (the model refused or sent nothing)")
+    return reply
 
 
-def score_answer(answer: str) -> ScoreResponse:
-    """Score one answer end to end (mock offline, OpenAI when a key is set)."""
-    categories = score_with_openai(answer) if not USE_MOCK else score_mock(answer)
+def score_with_openai(question: str, answer: str) -> list[CategoryScore]:
+    """Score one answer with OpenAI. Raises ScoringError if the call or its reply is bad."""
+    reply = request_scores(build_messages(question, answer))
+    return check_model_scores(reply)
+
+
+def score_answer(question: str, answer: str) -> ScoreResponse:
+    """Score one answer end to end (mock offline, OpenAI when a key is set).
+
+    The mock ignores the question; OpenAI needs it to judge whether the answer fits.
+    """
+    categories = score_mock(answer) if USE_MOCK else score_with_openai(question, answer)
     return format_scorecard(categories)

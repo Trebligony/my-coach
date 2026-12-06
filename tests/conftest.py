@@ -5,7 +5,8 @@ test run would change that tracked file, and the change would show up in `git st
 (and, in Module 5, in what /ship offers to commit). So each test gets the file back
 exactly as it was.
 
-Every test also runs on the mock scorer (see force_mock_scorer), so no test can call OpenAI.
+Every test also runs on the mock scorer (force_mock_scorer), and creating a real OpenAI
+client is blocked (block_real_openai_client), so no test can call OpenAI.
 """
 from __future__ import annotations
 
@@ -35,3 +36,16 @@ def force_mock_scorer(monkeypatch: pytest.MonkeyPatch) -> None:
     developer with a key set would send test answers to OpenAI.
     """
     monkeypatch.setattr(scoring, "USE_MOCK", True)
+
+
+@pytest.fixture(autouse=True)
+def block_real_openai_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make creating a real OpenAI client fail, so no test can reach the network by accident.
+
+    A test that needs a client installs its own fake over this one.
+    """
+
+    def refuse(**kwargs: object) -> None:
+        raise AssertionError("A test tried to create a real OpenAI client")
+
+    monkeypatch.setattr(scoring, "OpenAI", refuse)

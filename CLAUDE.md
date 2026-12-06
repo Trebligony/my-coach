@@ -47,7 +47,8 @@ Endpoints: `GET /health`, `/rounds`, `/questions?round=`, `POST /score`, `GET /p
 - Errors: raise `HTTPException` with a clear `detail` message (e.g. 404 for an
   unknown round). Never leak a stack trace or raw exception text to the client.
 - Tests run on the mock scorer. Any OpenAI call must be mockable and must not
-  run in tests.
+  run in tests. The only code that talks to OpenAI is `scoring.request_scores()`;
+  tests replace it, and `conftest.py` forces the mock and blocks real clients.
 - Features start as a spec in `specs/NNN-name/` (spec.md + tasks.md); tests cite the
   acceptance criteria they cover (e.g. `# AC3`).
 - Don't add a dependency without asking first; if agreed, add it to `requirements.txt`.
@@ -70,10 +71,6 @@ Endpoints: `GET /health`, `/rounds`, `/questions?round=`, `POST /score`, `GET /p
 - If something is ambiguous (scoring rules, response shapes), ask rather than guess.
 - Keep this file true: if a change makes a line here wrong, update it in the same
   commit.
-
-## Known gaps
-- `score_with_openai()` in `app/scoring.py` is a stub that falls back to the mock.
-  `data.load_rubric()` exists for it but has no caller yet.
 
 ## How to run
 ```

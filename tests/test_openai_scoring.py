@@ -1,10 +1,17 @@
 """Tests for the OpenAI scorer in app/scoring.py. None of them call the network."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app import data, scoring
+from app.main import app
 from app.models import ModelCategoryScore, ModelScoring
 
 
@@ -142,3 +149,121 @@ def test_an_answer_cannot_close_the_marker_early() -> None:
 def test_braces_in_an_answer_are_kept_as_written() -> None:
     _, user = system_and_user(QUESTION, "Use {question} and {answer} as placeholders.")
     assert "Use {question} and {answer} as placeholders." in user
+
+
+# --- Step 5: asking OpenAI (the client is always a fake) ----------------------
+
+client = TestClient(app)
+RESULTS = Path(__file__).resolve().parents[1] / "data" / "results.json"
+
+
+def good_reply(scores: list[int]) -> ModelScoring:
+    """A valid model reply with these scores, one per rubric category."""
+    return reply_with(good_entries(scores))
+
+
+def install_fake_openai(monkeypatch: pytest.MonkeyPatch, reply: ModelScoring | None) -> Any:
+    """Replace scoring.OpenAI with a fake client that returns `reply`.
+
+    The object returned records what the code under test passed to the client.
+    """
+    seen = SimpleNamespace(client_args={}, parse_args={})
+
+    def parse(**kwargs: Any) -> SimpleNamespace:
+        seen.parse_args = kwargs
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(parsed=reply))])
+
+    def fake_client(**kwargs: Any) -> SimpleNamespace:
+        seen.client_args = kwargs
+        return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=parse)))
+
+    monkeypatch.setattr(scoring, "OpenAI", fake_client)
+    return seen
+
+
+def use_openai_path(monkeypatch: pytest.MonkeyPatch, reply: ModelScoring) -> list[Any]:
+    """Switch scoring to the OpenAI path, with request_scores returning `reply`.
+
+    Returns the list of message lists that request_scores was called with.
+    """
+    received: list[Any] = []
+
+    def fake_request_scores(messages: Any) -> ModelScoring:
+        received.append(messages)
+        return reply
+
+    monkeypatch.setattr(scoring, "USE_MOCK", False)
+    monkeypatch.setattr(scoring, "request_scores", fake_request_scores)
+    return received
+
+
+def test_request_scores_sends_the_messages_and_the_reply_schema(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reply = good_reply([4, 3, 2, 5])
+    seen = install_fake_openai(monkeypatch, reply)
+    messages = scoring.build_messages(QUESTION, ANSWER)
+    assert scoring.request_scores(messages) == reply
+    assert seen.parse_args == {
+        "model": scoring.MODEL_ID,
+        "messages": messages,
+        "response_format": ModelScoring,
+    }
+    assert seen.client_args == {
+        "api_key": scoring.OPENAI_API_KEY,
+        "timeout": scoring.OPENAI_TIMEOUT_SECONDS,
+        "max_retries": scoring.OPENAI_MAX_RETRIES,
+    }
+
+
+def test_request_scores_rejects_an_empty_reply(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fake_openai(monkeypatch, None)  # e.g. the model refused to answer
+    with pytest.raises(scoring.ScoringError):
+        scoring.request_scores(scoring.build_messages(QUESTION, ANSWER))
+
+
+def test_tests_cannot_create_a_real_openai_client() -> None:
+    with pytest.raises(AssertionError):
+        scoring.request_scores([])
+
+
+def test_score_with_openai_returns_checked_scores_and_sends_the_question(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    received = use_openai_path(monkeypatch, good_reply([4, 3, 2, 5]))
+    checked = scoring.score_with_openai(QUESTION, ANSWER)
+    assert [c.score for c in checked] == [4, 3, 2, 5]
+    assert QUESTION in str(received[0][1]["content"])  # the user message
+
+
+def test_score_answer_uses_openai_when_a_key_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_openai_path(monkeypatch, good_reply([4, 3, 2, 5]))
+    card = scoring.score_answer(QUESTION, ANSWER)
+    assert (card.total, card.max, card.summary) == (14, 20, "Solid, with gaps")
+    assert [c.name for c in card.categories] == RUBRIC
+
+
+def test_score_answer_uses_the_mock_when_there_is_no_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(messages: Any) -> ModelScoring:
+        raise AssertionError("The OpenAI path was used without a key")
+
+    monkeypatch.setattr(scoring, "request_scores", refuse)
+    card = scoring.score_answer(QUESTION, ANSWER)  # conftest has set USE_MOCK to True
+    assert card.max == 20
+    assert all("Auto-estimate" in c.feedback for c in card.categories)
+
+
+def test_post_score_sends_the_questions_text_and_saves_the_openai_scores(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    received = use_openai_path(monkeypatch, good_reply([4, 3, 2, 5]))
+    RESULTS.write_text("[]", encoding="utf-8")
+    resp = client.post(
+        "/score", json={"round": "decomposition", "question_id": "dec-01", "answer": ANSWER}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["total"] == 14
+    dec_01 = next(q for q in data.load_questions() if q.id == "dec-01")
+    assert dec_01.prompt in str(received[0][1]["content"])
+    saved = json.loads(RESULTS.read_text(encoding="utf-8"))
+    assert [(r["question_id"], r["total"]) for r in saved] == [("dec-01", 14)]

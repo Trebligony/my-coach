@@ -38,13 +38,14 @@ def get_questions(round: str) -> list[Question]:
 @app.post("/score")
 def post_score(request: ScoreRequest) -> ScoreResponse:
     """Score a candidate's answer against the rubric, save it, return the scorecard."""
-    known_ids = {q.id for q in data.load_questions(round=request.round)}
-    if request.question_id not in known_ids:
+    questions = {q.id: q for q in data.load_questions(round=request.round)}
+    question = questions.get(request.question_id)
+    if question is None:
         raise HTTPException(
             status_code=404,
             detail=f"No question '{request.question_id}' in round '{request.round}'",
         )
-    scorecard = scoring.score_answer(request.answer)
+    scorecard = scoring.score_answer(question.prompt, request.answer)
     data.save_result(
         {"round": request.round, "question_id": request.question_id, **scorecard.model_dump()}
     )
