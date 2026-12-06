@@ -83,4 +83,6 @@ ruff check app tests
 mypy app
 python mcp/server.py              # MCP server; waits on stdio for a client
 ```
-Optional: copy `.env.example` to `.env` and set `OPENAI_API_KEY` for real scoring.
+Optional, for real scoring: copy `.env.example` to `.env`, set `OPENAI_API_KEY`, and start
+uvicorn with `--env-file .env` (nothing else loads `.env`). Without a key the offline mock
+is used, and `pytest` always uses the mock.

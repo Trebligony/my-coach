@@ -3,6 +3,8 @@
 TWO DIFFERENT CREDENTIALS ARE INVOLVED IN THIS WORKSHOP. Don't mix them up:
 
   1. THIS APP calls **OpenAI** to score interview answers  -> OPENAI_API_KEY
+     (set it in the shell, or start uvicorn with `--env-file .env`: this file only
+     reads the environment, it never opens .env itself)
   2. **Claude Code** (the AI coding agent you build this project WITH) is a
      separate tool that authenticates against **Anthropic**. An OpenAI key
      cannot run Claude Code.
