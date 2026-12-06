@@ -10,8 +10,9 @@ rejects any reply that is not exactly one valid score per rubric category.
 """
 from __future__ import annotations
 
-from openai import OpenAI
+from openai import OpenAI, OpenAIError
 from openai.types.chat import ChatCompletionMessageParam
+from pydantic import ValidationError
 
 from . import data
 from .config import (
@@ -159,14 +160,19 @@ def request_scores(messages: list[ChatCompletionMessageParam]) -> ModelScoring:
     Tests replace this function (or the client it creates), so they never reach
     the network.
     """
-    client = OpenAI(
-        api_key=OPENAI_API_KEY,
-        timeout=OPENAI_TIMEOUT_SECONDS,
-        max_retries=OPENAI_MAX_RETRIES,
-    )
-    completion = client.chat.completions.parse(
-        model=MODEL_ID, messages=messages, response_format=ModelScoring
-    )
+    try:
+        client = OpenAI(
+            api_key=OPENAI_API_KEY,
+            timeout=OPENAI_TIMEOUT_SECONDS,
+            max_retries=OPENAI_MAX_RETRIES,
+        )
+        completion = client.chat.completions.parse(
+            model=MODEL_ID, messages=messages, response_format=ModelScoring
+        )
+    except (OpenAIError, ValidationError) as error:
+        # Only the error's class name is kept: the original is chained, but its text
+        # (which can echo request details) is never logged or sent to the client.
+        raise ScoringError(f"OpenAI call failed: {type(error).__name__}") from error
     reply = completion.choices[0].message.parsed
     if reply is None:
         raise ScoringError("OpenAI returned no scores (the model refused or sent nothing)")

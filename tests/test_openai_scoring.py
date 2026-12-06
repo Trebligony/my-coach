@@ -2,16 +2,19 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
+import openai
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app import data, scoring
-from app.main import app
+from app.main import SCORING_UNAVAILABLE_DETAIL, app
 from app.models import ModelCategoryScore, ModelScoring
 
 
@@ -267,3 +270,92 @@ def test_post_score_sends_the_questions_text_and_saves_the_openai_scores(
     assert dec_01.prompt in str(received[0][1]["content"])
     saved = json.loads(RESULTS.read_text(encoding="utf-8"))
     assert [(r["question_id"], r["total"]) for r in saved] == [("dec-01", 14)]
+
+
+# --- Step 6: when OpenAI fails ------------------------------------------------
+
+REQUEST = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+POST_BODY = {"round": "decomposition", "question_id": "dec-01", "answer": ANSWER}
+
+
+def status_error(error_class: type[openai.APIStatusError], status: int) -> openai.APIStatusError:
+    """An OpenAI error that carries an HTTP status, built without any network call."""
+    response = httpx.Response(status, request=REQUEST)
+    return error_class("error from the test", response=response, body=None)
+
+
+def openai_errors() -> list[Exception]:
+    """One of each kind of failure the OpenAI client can raise."""
+    return [
+        openai.APIConnectionError(request=REQUEST),
+        openai.APITimeoutError(request=REQUEST),
+        status_error(openai.RateLimitError, 429),
+        status_error(openai.AuthenticationError, 401),
+    ]
+
+
+def validation_error() -> ValidationError:
+    """The error pydantic raises for a reply that does not match ModelScoring."""
+    try:
+        ModelScoring.model_validate_json("{}")
+    except ValidationError as error:
+        return error
+    raise AssertionError("an empty reply should not validate")
+
+
+def install_failing_openai(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    """Replace scoring.OpenAI with a fake client whose call raises `error`."""
+
+    def parse(**kwargs: Any) -> None:
+        raise error
+
+    def fake_client(**kwargs: Any) -> SimpleNamespace:
+        return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=parse)))
+
+    monkeypatch.setattr(scoring, "OpenAI", fake_client)
+
+
+@pytest.mark.parametrize("error", openai_errors(), ids=lambda error: type(error).__name__)
+def test_request_scores_turns_openai_errors_into_scoring_errors(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    install_failing_openai(monkeypatch, error)
+    with pytest.raises(scoring.ScoringError) as raised:
+        scoring.request_scores(scoring.build_messages(QUESTION, ANSWER))
+    assert type(error).__name__ in str(raised.value)
+    assert raised.value.__cause__ is error
+
+
+def test_request_scores_turns_a_malformed_reply_into_a_scoring_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_failing_openai(monkeypatch, validation_error())
+    with pytest.raises(scoring.ScoringError):
+        scoring.request_scores(scoring.build_messages(QUESTION, ANSWER))
+
+
+def test_post_score_returns_502_and_saves_nothing_when_openai_fails(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(scoring, "USE_MOCK", False)
+    install_failing_openai(monkeypatch, openai.APIConnectionError(request=REQUEST))
+    RESULTS.write_text("[]", encoding="utf-8")
+    with caplog.at_level(logging.ERROR):
+        resp = client.post("/score", json=POST_BODY)
+    assert resp.status_code == 502
+    assert resp.json() == {"detail": SCORING_UNAVAILABLE_DETAIL}
+    assert "APIConnectionError" not in resp.text  # raw error text never reaches the client
+    assert "APIConnectionError" in caplog.text  # the real cause is in the server log
+    assert json.loads(RESULTS.read_text(encoding="utf-8")) == []
+
+
+def test_post_score_returns_502_and_saves_nothing_for_a_bad_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    one_category_missing = reply_with(good_entries([3, 3, 3, 3])[:-1])
+    use_openai_path(monkeypatch, one_category_missing)
+    RESULTS.write_text("[]", encoding="utf-8")
+    resp = client.post("/score", json=POST_BODY)
+    assert resp.status_code == 502
+    assert resp.json() == {"detail": SCORING_UNAVAILABLE_DETAIL}
+    assert json.loads(RESULTS.read_text(encoding="utf-8")) == []
