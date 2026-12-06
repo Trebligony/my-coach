@@ -40,3 +40,25 @@ class ScoreResponse(BaseModel):
     max: int
     categories: list[CategoryScore]
     summary: str
+
+
+class ProgressResponse(BaseModel):
+    """Body of GET /progress (see specs/001-progress-endpoint/spec.md)."""
+
+    rounds_practised: int  # distinct round types with at least one valid result
+    attempts: int  # number of valid results
+    average_score: float | None  # mean total, 1 dp; None when there are no results
+
+
+class ModelCategoryScore(BaseModel):
+    """One category as OpenAI returns it. scoring.py checks the values before using them."""
+
+    name: str
+    score: int
+    feedback: str
+
+
+class ModelScoring(BaseModel):
+    """OpenAI's whole reply: one entry per rubric category."""
+
+    categories: list[ModelCategoryScore]
