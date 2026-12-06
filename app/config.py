@@ -27,3 +27,7 @@ MODEL_ID = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
 # No key -> offline mock scorer (app still works, tests stay free and fast).
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 USE_MOCK = OPENAI_API_KEY == ""
+
+# How long one OpenAI call may take, and how many times the SDK retries a failed one.
+OPENAI_TIMEOUT_SECONDS = 30.0
+OPENAI_MAX_RETRIES = 2
