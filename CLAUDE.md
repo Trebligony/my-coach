@@ -7,22 +7,31 @@ client-roleplay), scores a candidate's answer 0–5 on four rubric categories
 (max 20), saves each result, and reports progress over time.
 Favour **clarity over cleverness**: every line should be explainable in an interview.
 
+Endpoints: `GET /health`, `/rounds`, `/questions?round=`, `POST /score`, `GET /progress`.
+
 ## Stack
 - Python 3.11+, **FastAPI** (served by uvicorn), **Pydantic v2**
 - Data: plain **JSON files** in `data/`, no database
 - Scoring: an offline **mock** scorer, or the **OpenAI API** when `OPENAI_API_KEY`
   is set (model id lives in one constant, `app/config.MODEL_ID`)
 - Tests: **pytest** with FastAPI's `TestClient`. Never call the network in a test
+- Checks: **ruff** (rules E, F; line length 100) and **mypy**, both kept clean
+- MCP: **fastmcp** serves `resources/` as the `interview-guides` server
 
 ## Project layout
 - `app/main.py`: FastAPI app and route handlers only. Thin: validate, call, return
 - `app/scoring.py`: all scoring logic (mock, OpenAI, totals, scorecard)
 - `app/data.py`: the ONLY module that reads or writes files in `data/`
+  (also holds `summarise_progress()`: aggregation, not scoring)
 - `app/models.py`: every Pydantic request/response schema
 - `app/config.py`: every setting and path (env vars are read here, nowhere else)
 - `data/`: `questions.json` (question bank), `rubric.md` (scoring guide),
   `results.json` (saved scores, starts as `[]`)
-- `resources/`: interview-prep guides (markdown), for the MCP server later
+- `resources/`: interview-prep guides (markdown), served by the MCP server
+- `mcp/server.py`: the `interview-guides` MCP server (`list_guides`, `get_guide`);
+  registered in `.mcp.json`
+- `specs/`, `plans/`: written design for each feature (spec, task list, plan)
+- `.claude/`: hooks, the `interview-coach` skill and the `/report` command
 - `tests/`: pytest suite. `conftest.py` restores `data/results.json` after each test
 
 ## Conventions
@@ -39,6 +48,8 @@ Favour **clarity over cleverness**: every line should be explainable in an inter
   unknown round). Never leak a stack trace or raw exception text to the client.
 - Tests run on the mock scorer. Any OpenAI call must be mockable and must not
   run in tests.
+- Features start as a spec in `specs/NNN-name/` (spec.md + tasks.md); tests cite the
+  acceptance criteria they cover (e.g. `# AC3`).
 - Don't add a dependency without asking first; if agreed, add it to `requirements.txt`.
 
 ## Guardrails for you, the agent
@@ -50,10 +61,19 @@ Favour **clarity over cleverness**: every line should be explainable in an inter
   hypotheses, then change code.
 - When refactoring: behaviour must not change; run tests before and after.
 - Never read, print, or commit `.env` or any API key. Use `.env.example` for docs.
+  (A hook blocks reads of `.env`; don't try to work around it.)
+- A hook runs `ruff check app tests` and `mypy app` after every edit. If it
+  reports a failure, fix the code; don't silence the check.
 - Don't commit changes to `data/results.json` made by manual testing.
 - Don't modify `tests/conftest.py`'s results-restore fixture or weaken existing
   tests to make new code pass.
 - If something is ambiguous (scoring rules, response shapes), ask rather than guess.
+- Keep this file true: if a change makes a line here wrong, update it in the same
+  commit.
+
+## Known gaps
+- `score_with_openai()` in `app/scoring.py` is a stub that falls back to the mock.
+  `data.load_rubric()` exists for it but has no caller yet.
 
 ## How to run
 ```
@@ -62,5 +82,8 @@ python -m venv .venv
 pip install -r requirements.txt
 uvicorn app.main:app --reload     # open http://127.0.0.1:8000/docs
 pytest -q
+ruff check app tests
+mypy app
+python mcp/server.py              # MCP server; waits on stdio for a client
 ```
 Optional: copy `.env.example` to `.env` and set `OPENAI_API_KEY` for real scoring.
